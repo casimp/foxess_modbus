@@ -1,4 +1,5 @@
-"""This is only used for H1 on LAN, as it doesn't have a work mode"""
+"""Standalone remote-control selector for profiles that keep do not have the option
+to select work modes for force charge and force discharge.  This includes H1 and PQ1 inverter models"""
 
 import logging
 from dataclasses import dataclass

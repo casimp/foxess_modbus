@@ -39,6 +39,7 @@ class InverterModel(StrEnum):
     H1_G2 = "H1_G2"
 
     P1 = "P1"
+    PQ1 = "PQ1"
 
     AC1 = "AC1"
     AC1_G2 = "AC1_G2"
@@ -104,6 +105,7 @@ class Inv(Flag):
     H3_SMART = auto()
 
     EVO = auto()
+    PQ1 = auto()
 
     # FoxESS H1-US split-phase family (sold e.g. as WEG SIW200H S114 W20). Uses its own input-register map
     # (5200-6010 range), unrelated to the H1 G1/G2 maps.
@@ -113,7 +115,7 @@ class Inv(Flag):
     # sensors (the PV1/PV2 energy integrations, and the PV Power sum of pv1_power + pv2_power). H1_US has three strings
     # and reads PV power directly from its own register, so it must not pick these up. H1_US entities opt in
     # explicitly with Inv.H1_US.
-    ALL = H1_LAN | H1_G1 | H1_G2_SET | KH_SET | H3_SET | H3_PRO_SET | H3_SMART | EVO
+    ALL = H1_LAN | H1_G1 | H1_G2_SET | KH_SET | H3_SET | H3_PRO_SET | H3_SMART | EVO | PQ1
 
 
 class RegisterPollType(IntEnum):
