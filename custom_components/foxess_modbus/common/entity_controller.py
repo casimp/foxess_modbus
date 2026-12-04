@@ -39,9 +39,15 @@ class RemoteControlMode(Enum):
     DISABLE = 0
     FORCE_CHARGE = 1
     FORCE_DISCHARGE = 2
+    HOLD = 3
 
 
 class EntityRemoteControlManager(ABC):
+    @property
+    def supports_hold(self) -> bool:
+        """Whether RemoteControlMode.HOLD is available on this inverter"""
+        return False
+
     @property
     @abstractmethod
     def watchdog_timeout(self) -> int:

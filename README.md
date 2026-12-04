@@ -22,7 +22,7 @@ Supported models:
 - FoxESS H3 (including AC3 and AOI-H3)
 - FoxESS H3 PRO
 - FoxESS P1
-- FoxESS PQ1 (native LAN tested; monitoring and remote power control)
+- FoxESS PQ1 (native LAN tested; monitoring and remote power control, including Hold)
 - FoxESS KH
 - Kuara H3
 - Sonnenkraft SK-HWR

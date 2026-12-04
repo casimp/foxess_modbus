@@ -30,6 +30,10 @@ REMOTE_CONTROL_DESCRIPTION = ModbusRemoteControlFactory(
                 pv_voltages=[39070, 39072, 39074, 39076],
                 remote_enable_mask=0x0001,
                 restore_timeout=True,
+                # Target Power Measure bits: 0 AC, 4 Battery, 8 Grid CT-Meter, 12 AC (Grid First).
+                # Tested on a PQ1-8.0 (master 1.21) over native LAN.
+                remote_target_mask=0x000C,
+                hold_target=0x0004,
             ),
             models=Inv.PQ1,
         ),

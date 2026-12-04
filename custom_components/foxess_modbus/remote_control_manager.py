@@ -28,6 +28,8 @@ class RemoteControlManager(EntityRemoteControlManager, ModbusControllerEntity):
         self._original_timeout: int | None = None
         self._watchdog_timeout = 0
         self._applied_timeout: int | None = None
+        self._original_target: int | None = None
+        self._applied_target: int | None = None
         self._current_import_power = 0  # Set the first time that we enable force charge
         self._discharge_power: int | None = None
         self._charge_power: int | None = None
@@ -55,6 +57,10 @@ class RemoteControlManager(EntityRemoteControlManager, ModbusControllerEntity):
         if not 0 <= value <= 0xFFFF:
             raise ValueError("Remote watchdog timeout must be between 0 and 65535 seconds")
         self._watchdog_timeout = value
+
+    @property
+    def supports_hold(self) -> bool:
+        return self._addresses.remote_target_mask is not None and self._addresses.hold_target is not None
 
     @property
     def mode(self) -> RemoteControlMode:
@@ -100,6 +106,8 @@ class RemoteControlManager(EntityRemoteControlManager, ModbusControllerEntity):
             await self._update_charge()
         elif self._mode == RemoteControlMode.FORCE_DISCHARGE:
             await self._update_discharge()
+        elif self._mode == RemoteControlMode.HOLD:
+            await self._update_hold()
 
         self._prev_mode = self._mode
 
@@ -155,6 +163,12 @@ class RemoteControlManager(EntityRemoteControlManager, ModbusControllerEntity):
             max_soc = self._read(self._addresses.max_soc, signed=False)
 
         if soc is not None and max_soc is not None and soc >= max_soc:
+            if self.supports_hold:
+                # There's no Back-up work mode to fall back on here: releasing remote control would hand the
+                # inverter back to its scheduler, which discharges the battery we've just filled.
+                _LOGGER.debug("Force charge: soc %s%% >= max soc %s%%, holding", soc, max_soc)
+                await self._update_hold()
+                return
             _LOGGER.debug("Force charge: soc %s%% >= max soc %s%%, using Back-up", soc, max_soc)
             # Avoid discharging the battery with Back-Up
             await self._disable_remote_control(WorkMode.BACK_UP)
@@ -284,7 +298,20 @@ class RemoteControlManager(EntityRemoteControlManager, ModbusControllerEntity):
         # Positive values = discharge
         await self._write_active_power(export_power)
 
-    async def _enable_remote_control(self, fallback_work_mode: WorkMode) -> None:
+    async def _update_hold(self) -> None:
+        # Hold the battery where it is: no charge, no discharge, load supplied by grid / PV.
+        # Remote control is pointed at the battery rather than the AC side, so the command is the battery power
+        # itself and doesn't need to track load or PV.
+        if not self.supports_hold:
+            await self._disable_remote_control()
+            return
+
+        await self._enable_remote_control(WorkMode.BACK_UP, target=self._addresses.hold_target)
+        # A command of exactly 0W is ignored (the inverter carries on with its scheduled mode and discharges
+        # into the load). -1W is honoured, and the battery sits at 0W.
+        await self._write_active_power(-1)
+
+    async def _enable_remote_control(self, fallback_work_mode: WorkMode, target: int | None = None) -> None:
         # We set a fallback work mode so that the inverter still does "roughly" the right thing if we disconnect
         # (This might not be available, e.g. on H1 LAN)
         if (
@@ -312,12 +339,14 @@ class RemoteControlManager(EntityRemoteControlManager, ModbusControllerEntity):
             await self._controller.write_register(self._addresses.timeout_set, timeout)
             self._applied_timeout = timeout
 
-        if not self._remote_control_enabled:
-            await self._write_remote_enable(True)
+        if not self._remote_control_enabled or self._applied_target != target:
+            await self._write_remote_enable(True, target)
             self._remote_control_enabled = True
 
-    async def _write_remote_enable(self, enabled: bool) -> None:
+    async def _write_remote_enable(self, enabled: bool, target: int | None = None) -> None:
         mask = self._addresses.remote_enable_mask
+        target_mask = self._addresses.remote_target_mask
+        restored_target = False
         if mask is None:
             value = int(enabled)
         else:
@@ -326,8 +355,21 @@ class RemoteControlManager(EntityRemoteControlManager, ModbusControllerEntity):
             words = await self._controller.read_registers(self._addresses.remote_enable, 1, RegisterType.HOLDING)
             if len(words) != 1 or not 0 <= words[0] <= 0xFFFF:
                 raise ValueError("Remote enable register is unavailable or invalid")
-            value = words[0] | mask if enabled else words[0] & (0xFFFF ^ mask)
+            word = words[0]
+            if target_mask is not None:
+                if enabled and target is not None:
+                    # Remember what the target was before we took it over, so we can put it back
+                    if self._original_target is None:
+                        self._original_target = word & target_mask
+                    word = (word & (0xFFFF ^ target_mask)) | target
+                elif self._original_target is not None:
+                    word = (word & (0xFFFF ^ target_mask)) | self._original_target
+                    restored_target = True
+            value = word | mask if enabled else word & (0xFFFF ^ mask)
         await self._controller.write_register(self._addresses.remote_enable, value)
+        if restored_target:
+            self._original_target = None
+        self._applied_target = target if enabled else None
 
     async def _disable_remote_control(self, work_mode: WorkMode | None = None) -> None:
         # The strategy periods feature of the foxess app use the remote control register internally. If we disable
@@ -378,6 +420,7 @@ class RemoteControlManager(EntityRemoteControlManager, ModbusControllerEntity):
 
     async def became_connected_callback(self) -> None:
         self._remote_control_enabled = False
+        self._applied_target = None
         if self._is_updating:
             return
         self._is_updating = True

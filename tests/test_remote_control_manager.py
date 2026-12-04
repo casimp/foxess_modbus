@@ -104,8 +104,10 @@ async def test_pq1_soc_cutoff(controller: MagicMock, manager: RemoteControlManag
     await manager.set_mode(RemoteControlMode.FORCE_CHARGE)
     controller.read.side_effect = lambda address, **_: 100 if address in (31024, 41010) else None
     await manager.poll_complete_callback()
-    assert controller.write_register.await_args_list[-2:] == [call(46001, 12), call(46002, 60)]
-    assert controller.write_registers.await_count == 1
+    # Full: hold rather than release, as releasing lets the scheduler discharge the battery again.
+    assert controller.write_register.await_args_list[-1] == call(46001, 5)
+    assert controller.write_registers.await_args_list[-1] == call(46003, [65535, 65535])
+    assert manager.mode == RemoteControlMode.FORCE_CHARGE
 
 
 @pytest.mark.parametrize("words", [[], [12, 0], [-1], [65536]])
@@ -369,3 +371,46 @@ async def test_watchdog_change_while_active_retries_failed_write(
 def test_invalid_watchdog_override(manager: RemoteControlManager, requested: int) -> None:
     with pytest.raises(ValueError, match="watchdog timeout"):
         manager.watchdog_timeout = requested
+
+
+async def test_pq1_hold_targets_battery_and_restores_target(
+    controller: MagicMock, manager: RemoteControlManager
+) -> None:
+    assert manager.supports_hold
+    await manager.set_mode(RemoteControlMode.HOLD)
+    # Target bits 12 (AC, grid first) are replaced with 4 (battery); enable bit set.
+    assert controller.write_register.await_args_list == [call(46002, 20), call(46001, 5)]
+    # 0W is ignored by the inverter, so hold is commanded as -1W.
+    controller.write_registers.assert_awaited_once_with(46003, [65535, 65535])
+
+    # Each poll refreshes the watchdog through the power command only.
+    controller.read_registers.return_value = [5]
+    await manager.poll_complete_callback()
+    assert controller.write_register.await_count == 2
+    assert controller.write_registers.await_args_list == [call(46003, [65535, 65535])] * 2
+
+    # Leaving hold puts the original target back and clears the enable bit.
+    await manager.set_mode(RemoteControlMode.DISABLE)
+    assert controller.write_register.await_args_list[-2:] == [call(46001, 12), call(46002, 60)]
+
+
+async def test_pq1_hold_to_discharge_restores_target(controller: MagicMock, manager: RemoteControlManager) -> None:
+    await manager.set_mode(RemoteControlMode.HOLD)
+    controller.read_registers.return_value = [5]
+    manager.discharge_power = 700
+    await manager.set_mode(RemoteControlMode.FORCE_DISCHARGE)
+    assert controller.write_register.await_args_list[-1] == call(46001, 13)
+    assert controller.write_registers.await_args_list[-1] == call(46003, [0, 700])
+
+
+async def test_pq1_charge_to_hold_switches_target(controller: MagicMock, manager: RemoteControlManager) -> None:
+    await manager.set_mode(RemoteControlMode.FORCE_CHARGE)
+    controller.read_registers.return_value = [13]
+    await manager.set_mode(RemoteControlMode.HOLD)
+    assert controller.write_register.await_args_list[-1] == call(46001, 5)
+    assert controller.write_registers.await_args_list[-1] == call(46003, [65535, 65535])
+
+
+async def test_hold_unavailable_without_target_bits(legacy_config: ModbusRemoteControlAddressConfig) -> None:
+    controller = MagicMock(spec=EntityController)
+    assert not RemoteControlManager(controller, legacy_config, 10).supports_hold

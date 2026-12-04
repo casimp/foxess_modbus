@@ -60,11 +60,13 @@ class ModbusRemoteControlSelect(ModbusEntityMixin, SelectEntity):
             RemoteControlMode.FORCE_CHARGE: "Force Charge",
             RemoteControlMode.FORCE_DISCHARGE: "Force Discharge",
         }
-        self._attr_options = list(self._options_map.values())
-        self._prev_option: RemoteControlMode | None = None
-
         assert self._controller.remote_control_manager is not None
         self._manager = self._controller.remote_control_manager
+
+        if self._manager.supports_hold:
+            self._options_map[RemoteControlMode.HOLD] = "Hold"
+        self._attr_options = list(self._options_map.values())
+        self._prev_option: RemoteControlMode | None = None
 
     @property
     def current_option(self) -> str | None:

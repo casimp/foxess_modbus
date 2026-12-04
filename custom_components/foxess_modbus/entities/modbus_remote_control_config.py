@@ -53,6 +53,12 @@ class ModbusRemoteControlAddressConfig:
     """Optional holding-register enable bit mask; preserve all other bits when toggling remote control."""
     restore_timeout: bool = False
     """Save the holding-register watchdog timeout and restore it after disabling control."""
+    remote_target_mask: int | None = None
+    """Bits of the remote enable register which select what the active power command is measured against."""
+    hold_target: int | None = None
+    """Value of the remote_target_mask bits which targets battery power. If set, the Hold mode is available:
+    remote control is pointed at the battery with a near-zero command, so the battery neither charges nor
+    discharges and the grid (or PV) supplies the load."""
 
 
 class RemoteControlAddressSpec:
