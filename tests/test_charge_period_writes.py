@@ -28,7 +28,7 @@ class _FakeController:
         return self._registers.get(address)
 
 
-def _info(**addresses: int) -> ModbusChargePeriodInfo:
+def _info(**addresses: Any) -> ModbusChargePeriodInfo:
     return ModbusChargePeriodInfo(
         addresses=ModbusChargePeriodAddressConfig(**addresses),
         period_start_entity_id="start",

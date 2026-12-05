@@ -221,7 +221,7 @@ async def _update_one(fake: FakePq1, **period: Any) -> None:
         await svc._update_charge_period([], SimpleNamespace(data=data), None)  # type: ignore[arg-type]  # noqa: SLF001
 
 
-OFF = {"enable_force_charge": False, "enable_charge_from_grid": False}
+OFF: dict[str, Any] = {"enable_force_charge": False, "enable_charge_from_grid": False}
 
 
 async def test_window_across_midnight_written_in_order_then_switch() -> None:
@@ -252,7 +252,10 @@ async def test_window_across_midnight_written_in_order_then_switch() -> None:
 
 async def test_same_periods_write_nothing() -> None:
     fake = FakePq1({})
-    periods = [{"enable_force_charge": True, "enable_charge_from_grid": True, "start": "02:30", "end": "05:30"}, OFF]
+    periods: list[dict[str, Any]] = [
+        {"enable_force_charge": True, "enable_charge_from_grid": True, "start": "02:30", "end": "05:30"},
+        OFF,
+    ]
     await _update_all(fake, periods)
     fake.writes.clear()
 
