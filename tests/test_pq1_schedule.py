@@ -60,6 +60,7 @@ def test_split_period_across_midnight() -> None:
         Pq1Period(time(23, 0), time(23, 59), 100, 8000),
     ]
     assert split_period(time(23, 0), time(0, 0), 90, 5000) == [Pq1Period(time(23, 0), time(23, 59), 90, 5000)]
+    assert split_period(time(23, 59), time(6, 0), 100, 8000) == [Pq1Period(time(0, 0), time(6, 0), 100, 8000)]
     with pytest.raises(vol.Invalid):
         split_period(time(2, 0), time(2, 0), 100, 8000)
 

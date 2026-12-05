@@ -83,7 +83,8 @@ def split_period(start: time, end: time, target_soc: int, power: int) -> list[Pq
         raise vol.Invalid(f"Period {start:%H:%M}-{end:%H:%M} is empty")
     if start < end:
         return [Pq1Period(start, end, target_soc, power)]
-    parts = [Pq1Period(start, time(23, 59), target_soc, power)]
+    # 23:59 is the latest time a group can hold, so a period starting then has no evening part
+    parts = [Pq1Period(start, time(23, 59), target_soc, power)] if start < time(23, 59) else []
     if end != time(0, 0):
         parts.insert(0, Pq1Period(time(0, 0), end, target_soc, power))
     return parts
