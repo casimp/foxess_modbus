@@ -27,6 +27,7 @@ from .common.entity_controller import EntityRemoteControlManager
 from .common.entity_controller import ModbusControllerEntity
 from .common.exceptions import AutoconnectFailedError
 from .common.exceptions import UnsupportedInverterError
+from .common.types import InverterModel
 from .common.types import RegisterPollType
 from .common.types import RegisterType
 from .common.unload_controller import UnloadController
@@ -193,6 +194,10 @@ class ModbusController(EntityController, UnloadController):
     @property
     def remote_control_manager(self) -> EntityRemoteControlManager | None:
         return self._remote_control_manager
+
+    @property
+    def inverter_model(self) -> InverterModel:
+        return self._connection_type_profile.inverter_model_profile.model
 
     @property
     def inverter_capacity(self) -> int:

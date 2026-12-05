@@ -169,3 +169,41 @@ update_all_charge_periods:
           enable_charge_from_grid: false
       selector:
         object:
+set_pq1_schedule:
+  name: Set PQ1 Schedule
+  description: >
+    Writes Force Charge periods to the PQ1's own schedule (mode scheduler), followed by a
+    Self Use record for the rest of the day, and switches the scheduler on. The inverter runs
+    the schedule by itself, also when Home Assistant is offline. Remote control takes priority
+    while it is active. Periods are written in time order, and a period that crosses midnight
+    is stored as two. Once a period reaches its target SoC the inverter stands by until the
+    period ends. Only groups that change are written. PQ1 only.
+  fields:
+    inverter:
+      name: Inverter
+      description: Which inverter to target. Pass a device ID or unique friendly name.
+      required: true
+      default: "''"
+      example: "''"
+      selector:
+        device:
+          integration: foxess_modbus
+    enabled:
+      name: Enabled
+      description: >
+        Set to false to switch the scheduler off (periods are then ignored and left as they
+        are).
+      required: false
+      default: true
+      selector:
+        boolean:
+    periods:
+      name: Periods
+      description: >
+        List of Force Charge periods, each with start and end (HH:MM), target_soc (%, default
+        100) and power (W, default the inverter's capacity). An empty list leaves only the
+        Self Use record.
+      required: false
+      example: '[{"start": "02:30", "end": "05:30", "target_soc": 100, "power": 8000}]'
+      selector:
+        object:
