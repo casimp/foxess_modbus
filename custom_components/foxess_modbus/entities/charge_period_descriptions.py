@@ -4,8 +4,10 @@ import logging
 
 from ..common.types import Inv
 from .modbus_charge_period_config import ChargePeriodAddressSpec
+from .modbus_charge_period_config import ChargePeriodFactory
 from .modbus_charge_period_config import ModbusChargePeriodAddressConfig
 from .modbus_charge_period_config import ModbusChargePeriodFactory
+from .pq1_charge_period_sensors import Pq1ChargePeriodFactory
 
 _LOGGER: logging.Logger = logging.getLogger(__package__)
 
@@ -74,7 +76,7 @@ def _h3_charge_period_factory(
     )
 
 
-CHARGE_PERIODS = [
+CHARGE_PERIODS: list[ChargePeriodFactory] = [
     ModbusChargePeriodFactory(
         addresses=[
             ChargePeriodAddressSpec(
@@ -153,4 +155,7 @@ CHARGE_PERIODS = [
         "time_period_2_enable_charge_from_grid",
         "Period 2 - Enable Charge from Grid",
     ),
+    # The PQ1 keeps a sorted record list, so its periods are decoded rather than read from fixed groups
+    Pq1ChargePeriodFactory(0),
+    Pq1ChargePeriodFactory(1),
 ]

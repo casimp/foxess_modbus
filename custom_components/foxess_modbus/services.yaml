@@ -132,12 +132,37 @@ update_charge_period:
       description: >
         The end of the charge period. This is only required of 'Enable force charge' is selected.
 
-        This may not be less than or equal to 'Start' (time periods may not span midnight).
+        This may not be less than or equal to 'Start' (time periods may not span midnight), except on
+        the PQ1, where a period that spans midnight is stored as two schedule periods.
       required: true
       default: "05:00:00"
       example: "05:00:00"
       selector:
         time:
+    target_soc:
+      name: Target SoC
+      description: >
+        Optional. The SoC to charge to in this period, on inverters which store one per period (time groups,
+        PQ1). Defaults to the inverter's Max SoC.
+      required: false
+      example: 100
+      selector:
+        number:
+          min: 10
+          max: 100
+          unit_of_measurement: "%"
+    power:
+      name: Grid charge power
+      description: >
+        Optional. The power to charge from the grid at, on inverters which store one per period (time groups,
+        PQ1). Defaults to the inverter's capacity. Ignored unless 'Enable charge from grid' is set.
+      required: false
+      example: 3000
+      selector:
+        number:
+          min: 0
+          max: 12000
+          unit_of_measurement: W
 update_all_charge_periods:
   name: Update All Charge Periods
   description: Sets all charge periods in one service call (if supported by your inverter, see https://github.com/nathanmarlor/foxess_modbus/wiki/Supported-Features). The service "Update Charge Period" is easier for end-users to use.
@@ -167,5 +192,6 @@ update_all_charge_periods:
           end: "03:00"
         - enable_force_charge: false
           enable_charge_from_grid: false
+        # Each period may also set target_soc and power, see 'Update Charge Period'
       selector:
         object:

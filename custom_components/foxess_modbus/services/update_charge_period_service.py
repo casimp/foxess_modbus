@@ -11,7 +11,10 @@ from homeassistant.core import ServiceCall
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import config_validation as cv
 
+from ..common.types import RegisterType
 from ..const import DOMAIN
+from ..entities import pq1_schedule
+from ..entities.modbus_charge_period_config import ChargePeriodLayout
 from ..entities.modbus_charge_period_config import ModbusChargePeriodAddressConfig
 from ..entities.modbus_charge_period_sensors import is_time_value_valid
 from ..entities.modbus_charge_period_sensors import parse_time_value
@@ -76,6 +79,8 @@ _UPDATE_CHARGE_PERIOD_SCHEMA = vol.Schema(
             vol.Required("enable_charge_from_grid", description="Enable charge from grid"): cv.boolean,
             vol.Optional("start", description="Period Start"): vol.All(cv.time, _seconds_must_be_zero),
             vol.Optional("end", description="Period End"): vol.All(cv.time, _seconds_must_be_zero),
+            vol.Optional("target_soc", description="Target SoC"): vol.All(_integer, vol.Range(min=10, max=100)),
+            vol.Optional("power", description="Grid charge power"): vol.All(_integer, vol.Range(min=0, max=12000)),
         },
         _start_end_must_be_present_if_enabled,
         _end_must_not_be_start_if_enabled,
@@ -99,6 +104,12 @@ _UPDATE_ALL_CHARGE_PERIODS_SCHEMA = vol.Schema(
                         vol.Optional("end", description="Period End"): vol.All(
                             cv.time,
                             _seconds_must_be_zero,
+                        ),
+                        vol.Optional("target_soc", description="Target SoC"): vol.All(
+                            _integer, vol.Range(min=10, max=100)
+                        ),
+                        vol.Optional("power", description="Grid charge power"): vol.All(
+                            _integer, vol.Range(min=0, max=12000)
                         ),
                     },
                     _start_end_must_be_present_if_enabled,
@@ -143,6 +154,10 @@ class ChargePeriod:
     enable_charge_from_grid: bool
     start: time
     end: time
+    # Only used by inverters which store them per period (time groups, PQ1). None: the inverter's
+    # Max SoC, and its full power when charging from the grid.
+    target_soc: int | None = None
+    power: int | None = None
 
 
 async def _update_all_charge_periods(
@@ -160,6 +175,8 @@ async def _update_all_charge_periods(
                 enable_charge_from_grid=charge_period["enable_charge_from_grid"],
                 start=charge_period.get("start", time(hour=0, minute=0)),
                 end=charge_period.get("end", time(hour=0, minute=0)),
+                target_soc=charge_period.get("target_soc"),
+                power=charge_period.get("power"),
             )
         )
 
@@ -179,12 +196,20 @@ async def _update_charge_period(
 
     charge_periods: list[ChargePeriod] = [None] * len(controller.charge_periods)  # type: ignore
 
-    charge_periods[charge_period_index] = ChargePeriod(
+    new_period = ChargePeriod(
         enable_force_charge=service_data.data["enable_force_charge"],
         enable_charge_from_grid=service_data.data["enable_charge_from_grid"],
         start=service_data.data.get("start", time(hour=0, minute=0)),
         end=service_data.data.get("end", time(hour=0, minute=0)),
+        target_soc=service_data.data.get("target_soc"),
+        power=service_data.data.get("power"),
     )
+
+    if controller.charge_periods[0].addresses.layout == ChargePeriodLayout.PQ1_RECORD_LIST:
+        await _update_pq1_charge_period(controller, charge_period_index, new_period)
+        return
+
+    charge_periods[charge_period_index] = new_period
 
     # Add the other charge periods, which aren't being set right now, to charge_periods
     for i, charge_period in enumerate(controller.charge_periods):
@@ -247,6 +272,19 @@ async def _set_charge_periods(controller: ModbusController, charge_periods: list
     # The current foxcloud version doesn't seem to impose any restrictions on charge periods overlapping.
     # (One charge period can contain another, or starts/ends can overlap).
     # Mirror this for consistancy, even though it is a little odd.
+
+    if controller.charge_periods[0].addresses.layout == ChargePeriodLayout.PQ1_RECORD_LIST:
+        # Keep Force Charge periods set in the Fox app beyond the ones we expose
+        records = await _read_pq1_schedule(controller, 0)
+        beyond = pq1_schedule.charge_windows(records)[len(charge_periods) :]
+        await _set_pq1_charge_periods(
+            controller,
+            [
+                *charge_periods,
+                *(ChargePeriod(True, w.charge_from_grid, w.start, w.end, w.target_soc, w.power) for w in beyond),
+            ],
+        )
+        return
 
     write_blocks = _build_write_blocks(controller, charge_periods)
 
@@ -359,7 +397,8 @@ def _make_time_group_block(
         start = serialize_time_to_value(charge_period.start)
         end = serialize_time_to_value(charge_period.end)
         work_mode = 6  # Force Charge
-        fdpwr = controller.inverter_capacity if charge_period.enable_charge_from_grid else 0
+        power = charge_period.power if charge_period.power is not None else controller.inverter_capacity
+        fdpwr = power if charge_period.enable_charge_from_grid else 0
         enable = 1
     else:
         # Preserve the configured times, but switch the group off and clear the force-charge power.
@@ -384,7 +423,8 @@ def _make_time_group_block(
             end,  # +2: End time (high byte=hour, low byte=minute)
             work_mode,  # +3: Work mode (6 = Force Charge)
             (max_soc << 8) | min_soc,  # +4: MaxSoC (high byte) | MinSoC (low byte)
-            max_soc,  # +5: FCSOC/FDSOC (force charge SoC target = MaxSoC, like the app)
+            # +5: FCSOC/FDSOC (force charge SoC target; MaxSoC unless given, like the app)
+            charge_period.target_soc if charge_period.target_soc is not None else max_soc,
             fdpwr,  # +6: FDPWR (force charge power, W)
             reserved_7,  # +7: documented as reserved; preserved as-is (not known to carry a value yet)
             reserved_8,  # +8: documented as reserved; the FoxESS app uses this for something (seen set to 1
@@ -436,3 +476,98 @@ def _split_into_contiguous_runs(writes: list[tuple[int, int]]) -> list[tuple[int
             runs.append((address, [value]))
 
     return runs
+
+
+# PQ1: the charge periods live in a sorted schedule record list (see entities/pq1_schedule.py). Everything
+# here is read live from the inverter rather than from the poll cache, so that a schedule saved in the Fox
+# app since the last poll isn't overwritten with stale data.
+
+_PQ1_MAX_SOC_ADDRESS = 41010
+_PQ1_MIN_SOC_ON_GRID_ADDRESS = 41011
+_PQ1_READ_RECORDS = 5
+
+
+async def _read_holding(controller: ModbusController, address: int, count: int) -> list[int]:
+    try:
+        return await controller.read_registers(address, count, RegisterType.HOLDING)
+    except ModbusIOException as ex:
+        _LOGGER.warning(ex, exc_info=True)
+        raise HomeAssistantError(f"Failed to read the PQ1 schedule at {address}") from ex
+
+
+async def _read_pq1_schedule(controller: ModbusController, at_least: int) -> list[pq1_schedule.Record]:
+    """Read records until we have `at_least` and are past every record in use"""
+    records: list[pq1_schedule.Record] = []
+    while len(records) < pq1_schedule.MAX_RECORDS:
+        count = min(_PQ1_READ_RECORDS, pq1_schedule.MAX_RECORDS - len(records))
+        values = await _read_holding(
+            controller, pq1_schedule.record_address(len(records)), pq1_schedule.RECORD_SIZE * count
+        )
+        chunk = pq1_schedule.parse_records(values)
+        records.extend(chunk)
+        if len(records) >= at_least and not any(r.in_use for r in chunk):
+            break
+    return records
+
+
+async def _update_pq1_charge_period(controller: ModbusController, index: int, new_period: ChargePeriod) -> None:
+    """Change one PQ1 charge period, keeping the others (including any beyond the ones we expose)"""
+    records = await _read_pq1_schedule(controller, 0)
+    windows = pq1_schedule.charge_windows(records)
+    periods: list[ChargePeriod | None] = [
+        ChargePeriod(True, w.charge_from_grid, w.start, w.end, w.target_soc, w.power if w.power > 0 else None)
+        for w in windows
+    ]
+    while len(periods) <= index:
+        periods.append(None)
+    periods[index] = new_period
+    await _set_pq1_charge_periods(controller, [p for p in periods if p is not None])
+
+
+async def _set_pq1_charge_periods(
+    controller: ModbusController,
+    charge_periods: list[ChargePeriod],
+) -> None:
+    """Write the PQ1 schedule: Force Charge records for the enabled periods, in time order, then the other
+    periods set in the Fox app and the rest-of-day record. Only records that change are written, then the
+    scheduler switch, as whole 10-register blocks."""
+    switch_block = await _read_holding(controller, pq1_schedule.SCHEDULER_SWITCH_ADDRESS, pq1_schedule.RECORD_SIZE)
+    max_soc, min_soc_on_grid = await _read_holding(controller, _PQ1_MAX_SOC_ADDRESS, 2)
+
+    windows = [
+        pq1_schedule.ChargeWindow(
+            start=p.start,
+            end=p.end,
+            charge_from_grid=p.enable_charge_from_grid,
+            target_soc=p.target_soc if p.target_soc is not None else max_soc,
+            power=p.power if p.power is not None else controller.inverter_capacity,
+        )
+        for p in charge_periods
+        if p.enable_force_charge
+    ]
+
+    records = await _read_pq1_schedule(controller, len(windows) * 2 + 1)
+    try:
+        wanted = pq1_schedule.build_records(records, windows, max_soc, min_soc_on_grid)
+    except pq1_schedule.Pq1ScheduleError as ex:
+        raise HomeAssistantError(str(ex)) from ex
+
+    written = []
+    for index, raw in enumerate(wanted):
+        if index >= len(records) or raw != records[index].raw:
+            await controller.write_registers(pq1_schedule.record_address(index), list(raw))
+            written.append(index + 1)
+
+    # Switch the scheduler on for a charge period. With none left, switch it off so the inverter goes
+    # back to its basic work mode, unless the Fox app has other periods in the schedule.
+    current_switch = switch_block[0]
+    if windows:
+        wanted_switch = 1
+    elif pq1_schedule.has_other_periods(records):
+        wanted_switch = current_switch
+    else:
+        wanted_switch = 0
+    if wanted_switch != current_switch or (written and wanted_switch == 1):
+        await controller.write_registers(pq1_schedule.SCHEDULER_SWITCH_ADDRESS, [wanted_switch, *switch_block[1:]])
+
+    _LOGGER.debug("PQ1 schedule: records written %s, scheduler %s", written, wanted_switch)

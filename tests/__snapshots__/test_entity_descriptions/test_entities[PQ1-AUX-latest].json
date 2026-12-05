@@ -633,6 +633,86 @@
   },
   {
     "addresses": [
+      48000,
+      48069
+    ],
+    "key": "time_period_1_enable_charge_from_grid",
+    "name": "Period 1 - Enable Charge from Grid",
+    "period": 1,
+    "type": "pq1-charge-period-enable_charge_from_grid"
+  },
+  {
+    "addresses": [
+      48000,
+      48069
+    ],
+    "key": "time_period_1_enable_force_charge",
+    "name": "Period 1 - Enable Force Charge",
+    "period": 1,
+    "type": "pq1-charge-period-enable_force_charge"
+  },
+  {
+    "addresses": [
+      48000,
+      48069
+    ],
+    "key": "time_period_1_end",
+    "name": "Period 1 - End",
+    "period": 1,
+    "type": "pq1-charge-period-end"
+  },
+  {
+    "addresses": [
+      48000,
+      48069
+    ],
+    "key": "time_period_1_start",
+    "name": "Period 1 - Start",
+    "period": 1,
+    "type": "pq1-charge-period-start"
+  },
+  {
+    "addresses": [
+      48000,
+      48069
+    ],
+    "key": "time_period_2_enable_charge_from_grid",
+    "name": "Period 2 - Enable Charge from Grid",
+    "period": 2,
+    "type": "pq1-charge-period-enable_charge_from_grid"
+  },
+  {
+    "addresses": [
+      48000,
+      48069
+    ],
+    "key": "time_period_2_enable_force_charge",
+    "name": "Period 2 - Enable Force Charge",
+    "period": 2,
+    "type": "pq1-charge-period-enable_force_charge"
+  },
+  {
+    "addresses": [
+      48000,
+      48069
+    ],
+    "key": "time_period_2_end",
+    "name": "Period 2 - End",
+    "period": 2,
+    "type": "pq1-charge-period-end"
+  },
+  {
+    "addresses": [
+      48000,
+      48069
+    ],
+    "key": "time_period_2_start",
+    "name": "Period 2 - Start",
+    "period": 2,
+    "type": "pq1-charge-period-start"
+  },
+  {
+    "addresses": [
       32017
     ],
     "key": "total_yield_today",

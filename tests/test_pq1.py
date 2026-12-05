@@ -231,7 +231,11 @@ def test_profile_and_entities(controller: ModbusController, sensors: dict[str, S
     assert controller.inverter_capacity == 8000
     assert re.match(profile.inverter_model_profile.model_pattern, "P1-8.0-E") is None
     assert controller.remote_control_manager is not None
-    assert controller.charge_periods == []
+    # Charge periods are decoded from the schedule record list, see test_pq1_charge_periods.py
+    assert [p.period_start_entity_id for p in controller.charge_periods] == [
+        "sensor.pq1_time_period_1_start",
+        "sensor.pq1_time_period_2_start",
+    ]
     numbers = profile.create_entities(NumberEntity, controller)
     selects = profile.create_entities(SelectEntity, controller)
     assert {entity.entity_description.key for entity in numbers} == {
@@ -258,7 +262,8 @@ def test_profile_and_entities(controller: ModbusController, sensors: dict[str, S
     assert {31049, 31050} <= addresses
     assert not addresses.intersection(range(41001, 41007))
     assert not addresses.intersection({44003, 37700, 38307, 38914, 39605})
-    assert not addresses.intersection(range(48010, 48970))
+    # Only the scheduler switch and the first records are polled, for the charge periods
+    assert addresses.intersection(range(48000, 48970)) == set(range(48000, 48070))
     assert isinstance(sensors["pv_power_now"], ModbusSensor)
     assert cast(ModbusControllerEntity, sensors["pv_power_now"]).addresses == [39119, 39118]
     assert cast(ModbusControllerEntity, sensors["load_power"]).addresses == [39226, 39225]
@@ -632,7 +637,11 @@ async def test_basic_mode_select_writes_49203_only(
 @pytest.mark.parametrize(("value", "expected"), [(0, False), (1, True), (2, None), (12, None), (None, None)])
 def test_scheduler_is_strict_boolean(controller: ModbusController, value: int | None, expected: bool | None) -> None:
     profile = inverter_connection_type_profile_from_config(controller.inverter_details)
-    entities = profile.create_entities(BinarySensorEntity, controller)
+    entities = [
+        e
+        for e in profile.create_entities(BinarySensorEntity, controller)
+        if cast(BinarySensorEntity, e).entity_description.key == "scheduler_enabled"
+    ]
     assert len(entities) == 1
     sensor = cast(BinarySensorEntity, entities[0])
     controller.register_modbus_entity(cast(ModbusControllerEntity, sensor))

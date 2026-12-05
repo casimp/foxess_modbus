@@ -1,7 +1,10 @@
 """Time period config"""
 
 import logging
+from abc import ABC
+from abc import abstractmethod
 from dataclasses import dataclass
+from enum import Enum
 from typing import Callable
 
 from homeassistant.components.binary_sensor import BinarySensorDeviceClass
@@ -23,6 +26,16 @@ _LOGGER = logging.getLogger(__name__)
 
 # hass type hints are messed up, and mypy doesn't see inherited dataclass properties on the EntityDescriptions
 # mypy: disable-error-code="call-arg"
+
+
+class ChargePeriodLayout(Enum):
+    """How an inverter stores its charge periods"""
+
+    # Fixed registers per period: H1's 41001-41006, or one time group per period (H3 Smart, EVO)
+    FIXED = "fixed"
+    # The PQ1's sorted schedule record list, see pq1_schedule. A period has no fixed registers: the
+    # addresses below all point at the scheduler switch, and reads/writes go through pq1_schedule.
+    PQ1_RECORD_LIST = "pq1_record_list"
 
 
 @dataclass(frozen=True)
@@ -47,6 +60,9 @@ class ModbusChargePeriodAddressConfig:
     # 46620 ("Maximum SoC From Grid") is the documented +4 high byte; 46610 ("Maximum SoC") is not.
     max_soc_global_address: int | None = None
     min_soc_global_address: int | None = None
+    layout: ChargePeriodLayout = ChargePeriodLayout.FIXED
+    # Which charge period this is (0-based), for layouts where that isn't given by the addresses
+    period_index: int = 0
 
 
 @dataclass(frozen=True)
@@ -145,8 +161,23 @@ class ChargePeriodAddressSpec:
         return ModbusAddressSpecBase(addresses, self.models)
 
 
+class ChargePeriodFactory(ABC):
+    """Creates the entities and the ModbusChargePeriodInfo for one charge period"""
+
+    entity_descriptions: list[EntityFactory]
+
+    @abstractmethod
+    def create_charge_period_config_if_supported(
+        self,
+        controller: EntityController,
+        inverter_model: Inv,
+        register_type: RegisterType,
+    ) -> ModbusChargePeriodInfo | None:
+        """The charge period's ModbusChargePeriodInfo, or None if the inverter doesn't have it"""
+
+
 @dataclass
-class ModbusChargePeriodFactory:
+class ModbusChargePeriodFactory(ChargePeriodFactory):
     """
     Factory which creates various things required to define and specify a charge period
 
@@ -225,7 +256,7 @@ class ModbusChargePeriodFactory:
             icon_func=lambda x: "mdi:battery-charging" if x else "mdi:battery",
         )
 
-        self.entity_descriptions = [
+        self.entity_descriptions: list[EntityFactory] = [
             self.period_start,
             self.period_end,
             self.enable_force_charge,
